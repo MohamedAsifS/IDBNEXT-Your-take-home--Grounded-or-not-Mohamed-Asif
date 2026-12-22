@@ -2,7 +2,7 @@
 
 IDBNEXT- take-home by Mohamed Asif S
 
-Given a reference text and an answer, this Python CLI returns a verdict for each claim in the answer. The example uses the [NovaCart return and refund policy](examples/novacart_policy.md). You can pass a different reference without editing the code.
+This Python CLI checks claims you enter against a reference file. The demo uses the [NovaCart return and refund policy](examples/novacart_policy.md). Pass a different file with `--reference` to check claims against another source.
 
 ## Run the example
 
@@ -16,10 +16,15 @@ Activate it with `.venv\Scripts\Activate.ps1` in Windows PowerShell or `source .
 
 ```bash
 python -m pip install -r requirements.txt
-python grounding.py --reference examples/novacart_policy.md --answer-file examples/answer.txt
 ```
 
-The first check downloads the model from Hugging Face. Inference runs locally on CPU and reuses the cached model on later runs.
+Type one claim with `--claim`. Repeat the flag to check several claims in the same run.
+
+```powershell
+python grounding.py --reference examples/novacart_policy.md --claim "Customers can return products within 30 days of delivery." --claim "Digital products are eligible for refunds." --claim "NovaCart pays for return shipping."
+```
+
+The first check downloads the model from Hugging Face. Inference runs locally on CPU and uses the cached model on later runs.
 
 ```json
 [
@@ -38,11 +43,11 @@ The first check downloads the model from Hugging Face. Inference runs locally on
 ]
 ```
 
-Pass `--answer "your answer"` to check inline text. From Python, call `check_grounding(reference_text, answer_text)` from `grounding`. It returns an ordered list of `ClaimResult` objects, each with `claim` and `verdict` fields.
+From Python, call `check_grounding(reference_text, claims)` from `grounding`. Pass a single claim string or a list of claim strings. The function returns an ordered list of `ClaimResult` objects with `claim` and `verdict` fields.
 
 ## How it works
 
-The checker uses natural language inference (NLI). It passes the complete reference as the premise and an individual claim as the hypothesis to a pinned revision of the [DeBERTa NLI model](https://huggingface.co/cross-encoder/nli-deberta-v3-small). The highest-scoring model label determines the verdict.
+The checker uses natural language inference (NLI). Sentence Transformers `CrossEncoder` scores the reference as the premise and the claim as the hypothesis in a single pass. It uses a pinned revision of [DeBERTa V3 XSmall fine-tuned for NLI](https://huggingface.co/cross-encoder/nli-deberta-v3-xsmall#usage). The highest-scoring label determines the verdict.
 
 | NLI label | Verdict | Meaning |
 | --- | --- | --- |
@@ -50,7 +55,7 @@ The checker uses natural language inference (NLI). It passes the complete refere
 | Contradiction | `contradicted` | The reference conflicts with the claim. |
 | Neutral | `unsupported` | The reference gives too little information to decide. |
 
-Claim splitting uses sentences, list items and some clause boundaries. For compound sentences, dependent clauses, or pronouns that refer back to earlier claims, put each self-contained claim on its own line for clearer results. The model can misread subtle wording, quantities, and exceptions. Each reference–claim pair must fit the model's 512-token limit. The CLI reports an error when a pair is too long.
+Each `--claim` value is checked as a whole. Enter each fact as its own claim if you want separate verdicts for facts from a compound sentence. The model can misread subtle wording, quantities, and exceptions. Each reference–claim pair must fit the model's 512-token limit. The CLI reports an error when a pair is too long.
 
 ## Tests
 
