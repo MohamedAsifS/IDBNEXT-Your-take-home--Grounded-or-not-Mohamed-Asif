@@ -30,7 +30,9 @@ Each result contains the original claim and its `rule_results`. Each rule result
 
 ## How it works
 
-Put one policy rule per line. The checker skips blank lines and Markdown headings. Sentence Transformers `CrossEncoder` pairs each rule with the claim in order. The five NovaCart rules produce five labels from [DeBERTa V3 XSmall](https://huggingface.co/cross-encoder/nli-deberta-v3-xsmall#usage).
+Put one policy rule per line. The checker skips blank lines and Markdown headings. Sentence Transformers `CrossEncoder` pairs each rule with the claim in order. The five NovaCart rules produce five labels from [ALBERT XLarge fine-tuned on VitaminC and MNLI](https://huggingface.co/tals/albert-xlarge-vitaminc-mnli). The CLI displays the model's `SUPPORTS`, `REFUTES`, and `NOT ENOUGH INFO` labels as `entailment`, `contradiction`, and `neutral`, respectively.
+
+The checkpoint accompanies [Schuster, Fisch, and Barzilay (2021), *Get Your Vitamin C! Robust Fact Verification with Contrastive Evidence*](https://aclanthology.org/2021.naacl-main.52/).
 
 Each rule–claim pair must fit the model's 512-token limit.
 

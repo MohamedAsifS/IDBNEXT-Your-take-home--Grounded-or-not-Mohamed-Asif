@@ -9,8 +9,9 @@ from functools import cache
 from pathlib import Path
 from typing import TextIO
 
-MODEL_ID = "cross-encoder/nli-deberta-v3-xsmall"
-MODEL_REVISION = "a150876415327c80daeff35ca6f68f5ed8cf5c24"
+MODEL_ID = "tals/albert-xlarge-vitaminc-mnli"
+MODEL_REVISION = "3082ba54344bd9ddada2be1c5e9b4131721d2a5d"
+NLI_LABELS = {"SUPPORTS": "entailment", "REFUTES": "contradiction", "NOT ENOUGH INFO": "neutral"}
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ def _load_nli():
         revision=MODEL_REVISION,
         device="cpu",
         model_kwargs={"use_safetensors": True},
+        processor_kwargs={"use_fast": False},
     )
 
 
@@ -49,7 +51,7 @@ def _check_claim(model, rules: list[str], claim: str, trace: TextIO | None) -> C
 
     tokenizer = model.tokenizer
     token_limit = min(tokenizer.model_max_length, model.config.max_position_embeddings)
-    labels = [model.config.id2label[i].lower() for i in range(model.config.num_labels)]
+    labels = [NLI_LABELS[model.config.id2label[i]] for i in range(model.config.num_labels)]
     results = []
     for start in range(0, len(rules), 8):
         batch = rules[start : start + 8]
