@@ -1,0 +1,3 @@
+Customers can return products within 30 days of delivery.
+Digital products are eligible for refunds.
+NovaCart pays for return shipping.
