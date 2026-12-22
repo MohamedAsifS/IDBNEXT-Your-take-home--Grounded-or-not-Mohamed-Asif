@@ -23,7 +23,7 @@ class GroundingTests(unittest.TestCase):
         result, = check_grounding(reference, claim)
         self.assertEqual(result.claim, claim)
         self.assertEqual([rule.rule for rule in result.rule_results], [1, 2, 3, 4, 5])
-        self.assertEqual(result.rule_results[1].label, "contradiction")
+        self.assertEqual(result.rule_results[1].label, "unsupported")
 
     def test_rejects_oversized_rule(self):
         with self.assertRaisesRegex(ValueError, "Rule 1 and claim use.*512"):
@@ -35,7 +35,7 @@ class GroundingTests(unittest.TestCase):
         result, = check_grounding(
             reference, reference, trace=trace,
         )
-        self.assertEqual(result.rule_results[0].label, "entailment")
+        self.assertEqual(result.rule_results[0].label, "supported")
         events = [json.loads(line) for line in trace.getvalue().splitlines()]
         self.assertEqual([event["event"] for event in events], ["model", "tokenized", "scored"])
         self.assertEqual(events[1]["premise"], reference)

@@ -26,13 +26,11 @@ python grounding.py --reference examples/novacart_policy.md --claim "Customers c
 
 The first check downloads the model from Hugging Face. Inference runs locally on CPU and uses the cached model on later runs.
 
-Each result contains the original claim and its `rule_results`. Each rule result includes the rule number, rule text, the model's NLI label (`entailment`, `contradiction`, or `neutral`), and its `score`. The score is the model's probability for that label, from 0 to 1.
+Each result contains the original claim and its `rule_results`. Each rule result includes the rule number, rule text, the MiniCheck label (`supported` or `unsupported`), and its `score`. The score is the model's probability for that label, from 0 to 1. Both conflicting and insufficient evidence can produce `unsupported`.
 
 ## How it works
 
-Put one policy rule per line. The checker skips blank lines and Markdown headings. Sentence Transformers `CrossEncoder` pairs each rule with the claim in order. The five NovaCart rules produce five labels from [ALBERT XLarge fine-tuned on VitaminC and MNLI](https://huggingface.co/tals/albert-xlarge-vitaminc-mnli). The CLI displays the model's `SUPPORTS`, `REFUTES`, and `NOT ENOUGH INFO` labels as `entailment`, `contradiction`, and `neutral`, respectively.
-
-The checkpoint accompanies [Schuster, Fisch, and Barzilay (2021), *Get Your Vitamin C! Robust Fact Verification with Contrastive Evidence*](https://aclanthology.org/2021.naacl-main.52/).
+Put one policy rule per line. The checker skips blank lines and Markdown headings. The pinned [MiniCheck RoBERTa-Large checkpoint](https://huggingface.co/lytang/MiniCheck-RoBERTa-Large) scores each rule paired with the claim using MiniCheck's document–claim input format.
 
 Each rule–claim pair must fit the model's 512-token limit.
 
