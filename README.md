@@ -26,7 +26,7 @@ python grounding.py --reference examples/novacart_policy.md --claim "Customers c
 
 The first check downloads the model from Hugging Face. Inference runs locally on CPU and uses the cached model on later runs.
 
-Each result contains the original claim and its `rule_results`. Each rule result includes the rule number, rule text, and the model's NLI label (`entailment`, `contradiction`, or `neutral`).
+Each result contains the original claim and its `rule_results`. Each rule result includes the rule number, rule text, the model's NLI label (`entailment`, `contradiction`, or `neutral`), and its `score`. The score is the model's probability for that label, from 0 to 1.
 
 ## How it works
 

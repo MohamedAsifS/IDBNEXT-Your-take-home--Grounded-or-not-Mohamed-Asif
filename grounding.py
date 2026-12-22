@@ -18,6 +18,7 @@ class RuleResult:
     rule: int
     text: str
     label: str
+    score: float
 
 
 @dataclass(frozen=True)
@@ -76,12 +77,14 @@ def _check_claim(model, rules: list[str], claim: str, trace: TextIO | None) -> C
             scores = model(inputs)["scores"]
         for offset, row in enumerate(scores):
             number = start + offset + 1
-            label = labels[row.argmax().item()]
-            results.append(RuleResult(number, batch[offset], label))
+            label_id = row.argmax().item()
+            label = labels[label_id]
+            probabilities = row.softmax(dim=0).tolist()
+            results.append(RuleResult(number, batch[offset], label, probabilities[label_id]))
             if trace is not None:
                 _log(trace, "scored", rule=number, claim=claim, label=label,
                      logits=dict(zip(labels, row.tolist(), strict=True)),
-                     probabilities=dict(zip(labels, row.softmax(dim=0).tolist(), strict=True)))
+                     probabilities=dict(zip(labels, probabilities, strict=True)))
 
     return ClaimResult(claim, results)
 

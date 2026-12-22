@@ -39,6 +39,8 @@ class GroundingTests(unittest.TestCase):
         events = [json.loads(line) for line in trace.getvalue().splitlines()]
         self.assertEqual([event["event"] for event in events], ["model", "tokenized", "scored"])
         self.assertEqual(events[1]["premise"], reference)
+        rule, = result.rule_results
+        self.assertEqual(rule.score, events[2]["probabilities"][rule.label])
 
 
 if __name__ == "__main__":
