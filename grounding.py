@@ -1,4 +1,4 @@
-"""Check whether a reference supports each claim you enter."""
+"""Return an NLI label for each policy rule and claim pair."""
 
 import argparse
 import json
@@ -7,32 +7,22 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from functools import cache
 from pathlib import Path
-from typing import Literal, TextIO
+from typing import TextIO
 
 MODEL_ID = "cross-encoder/nli-deberta-v3-xsmall"
 MODEL_REVISION = "a150876415327c80daeff35ca6f68f5ed8cf5c24"
-
-Verdict = Literal["supported", "contradicted", "unsupported"]
-VERDICTS: dict[str, Verdict] = {
-    "entailment": "supported",
-    "contradiction": "contradicted",
-    "neutral": "unsupported",
-}
 
 
 @dataclass(frozen=True)
 class RuleResult:
     rule: int
     text: str
-    verdict: Verdict
+    label: str
 
 
 @dataclass(frozen=True)
 class ClaimResult:
     claim: str
-    verdict: Verdict
-    evidence: list[str]
-    reason: str
     rule_results: list[RuleResult]
 
 
@@ -51,17 +41,6 @@ def _load_nli():
 def _log(trace: TextIO | None, event: str, **details) -> None:
     if trace is not None:
         print(json.dumps({"event": event, **details}), file=trace, flush=True)
-
-
-def _resolve(results: Sequence[RuleResult]) -> tuple[Verdict, str]:
-    decisive = {result.verdict for result in results} - {"unsupported"}
-    if len(decisive) == 2:
-        return "unsupported", "conflicting_rule_results"
-    if "supported" in decisive:
-        return "supported", "supporting_rules"
-    if "contradicted" in decisive:
-        return "contradicted", "contradicting_rules"
-    return "unsupported", "all_rules_neutral"
 
 
 def _check_claim(model, rules: list[str], claim: str, trace: TextIO | None) -> ClaimResult:
@@ -98,23 +77,19 @@ def _check_claim(model, rules: list[str], claim: str, trace: TextIO | None) -> C
         for offset, row in enumerate(scores):
             number = start + offset + 1
             label = labels[row.argmax().item()]
-            results.append(RuleResult(number, batch[offset], VERDICTS[label]))
+            results.append(RuleResult(number, batch[offset], label))
             if trace is not None:
                 _log(trace, "scored", rule=number, claim=claim, label=label,
                      logits=dict(zip(labels, row.tolist(), strict=True)),
                      probabilities=dict(zip(labels, row.softmax(dim=0).tolist(), strict=True)))
 
-    verdict, reason = _resolve(results)
-    decisive = [result for result in results if result.verdict != "unsupported"]
-    _log(trace, "verdict", claim=claim, verdict=verdict, reason=reason,
-         evidence_rules=[result.rule for result in decisive])
-    return ClaimResult(claim, verdict, [result.text for result in decisive], reason, results)
+    return ClaimResult(claim, results)
 
 
 def check_grounding(
     reference: str, claims: str | Sequence[str], *, trace: TextIO | None = None
 ) -> list[ClaimResult]:
-    """Score every reference rule against each claim and resolve the results."""
+    """Return one NLI label for each rule–claim pair in reference order."""
     rules = [
         line.removeprefix("- ")
         for raw_line in reference.splitlines()
