@@ -6,7 +6,7 @@ This Python CLI checks claims you enter against a reference file. The demo uses 
 
 ## Run the example
 
-Use Python 3.10 or later. From the repository root, create a virtual environment and install the dependencies.
+Use Python 3.12. From the repository root, create a virtual environment and install the dependencies.
 
 ```bash
 python -m venv .venv
@@ -30,24 +30,29 @@ The first check downloads the model from Hugging Face. Inference runs locally on
 [
   {
     "claim": "Customers can return products within 30 days of delivery.",
-    "verdict": "supported"
+    "verdict": "supported",
+    "evidence": ["Customers can return products within 30 days of delivery."]
   },
   {
     "claim": "Digital products are eligible for refunds.",
-    "verdict": "contradicted"
+    "verdict": "contradicted",
+    "evidence": ["Digital products are non-refundable."]
   },
   {
     "claim": "NovaCart pays for return shipping.",
-    "verdict": "unsupported"
+    "verdict": "unsupported",
+    "evidence": []
   }
 ]
 ```
 
-From Python, call `check_grounding(reference_text, claims)` from `grounding`. Pass a single claim string or a list of claim strings. The function returns an ordered list of `ClaimResult` objects with `claim` and `verdict` fields.
+From Python, call `check_grounding(reference_text, claims)` from `grounding`. Pass a single claim string or a list of claim strings. The function returns an ordered list of `ClaimResult` objects with `claim`, `verdict`, and `evidence` fields.
 
 ## How it works
 
-The checker uses natural language inference (NLI). Sentence Transformers `CrossEncoder` scores the reference as the premise and the claim as the hypothesis in a single pass. It uses a pinned revision of [DeBERTa V3 XSmall fine-tuned for NLI](https://huggingface.co/cross-encoder/nli-deberta-v3-xsmall#usage). The highest-scoring label determines the verdict.
+Put one policy clause on each line of the reference file. The checker skips Markdown headings and blank lines. Sentence Transformers `CrossEncoder` scores each clause as the premise and the entire claim as the hypothesis. It uses a pinned revision of [DeBERTa V3 XSmall fine-tuned for NLI](https://huggingface.co/cross-encoder/nli-deberta-v3-xsmall#usage).
+
+Clause eligibility uses TF-IDF cosine similarity, which gives more weight to terms that distinguish one clause from others. A clause must share a term with the claim and score at least 90% as high as the closest clause. The highest-scoring NLI label on each eligible clause supplies the evidence. If eligible clauses both support and contradict the claim, the checker returns `unsupported` and lists both. Wording-based retrieval can miss paraphrases with little shared vocabulary. Enter compound facts as separate claims when you want separate verdicts.
 
 | NLI label | Verdict | Meaning |
 | --- | --- | --- |
@@ -55,7 +60,15 @@ The checker uses natural language inference (NLI). Sentence Transformers `CrossE
 | Contradiction | `contradicted` | The reference conflicts with the claim. |
 | Neutral | `unsupported` | The reference gives too little information to decide. |
 
-Each `--claim` value is checked as a whole. Enter each fact as its own claim if you want separate verdicts for facts from a compound sentence. The model can misread subtle wording, quantities, and exceptions. Each reference–claim pair must fit the model's 512-token limit. The CLI reports an error when a pair is too long.
+Each clause–claim pair must fit the model's 512-token limit. The CLI reports which pair is too long before sending it to the model.
+
+## Trace the demo
+
+```powershell
+python grounding.py --reference examples/novacart_policy.md --claim "Customers can return products within 30 days of delivery." --trace 2> trace.log
+```
+
+The terminal prints verdict JSON. In `trace.log`, the checker writes JSON lines for model identity, clause relevance, actual input tokens and attention masks, raw logits and probabilities, and the verdict with its evidence clause numbers.
 
 ## Tests
 

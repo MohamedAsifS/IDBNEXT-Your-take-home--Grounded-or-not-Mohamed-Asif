@@ -25,6 +25,23 @@ class GroundingTests(unittest.TestCase):
             ["supported", "contradicted", "unsupported"],
         )
 
+    def test_supports_paraphrased_return_window(self):
+        reference = (EXAMPLES / "novacart_policy.md").read_text(encoding="utf-8")
+        results = check_grounding(reference, "You have 30 days to send back a product after delivery.")
+        self.assertEqual([result.verdict for result in results], ["supported"])
+
+    def test_rejects_oversized_clause(self):
+        with self.assertRaisesRegex(ValueError, "Clause 1 and claim use.*512"):
+            check_grounding("return " * 600, "Returns are accepted.")
+
+    def test_conflicting_clauses_are_reported(self):
+        result, = check_grounding(
+            "Digital products are refundable.\nDigital products are not refundable.",
+            "Digital products are refundable.",
+        )
+        self.assertEqual(result.verdict, "unsupported")
+        self.assertEqual(len(result.evidence), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
