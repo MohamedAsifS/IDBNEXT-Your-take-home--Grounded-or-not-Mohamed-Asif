@@ -26,17 +26,17 @@ python grounding.py --reference examples/novacart_policy.md --claim "Customers c
 
 The first check downloads the model from Hugging Face. Inference runs locally on CPU and uses the cached model on later runs.
 
-| Claim | XSmall verdict against the full policy |
+| Claim | XSmall verdict after resolving the five rules |
 | --- | --- |
-| Customers can return products within 30 days of delivery. | `unsupported` (the model misses a supported claim) |
+| Customers can return products within 30 days of delivery. | `unsupported` (XSmall gives conflicting rule verdicts) |
 | Digital products are eligible for refunds. | `contradicted` |
 | NovaCart pays for return shipping. | `unsupported` |
 
-From Python, call `check_grounding(reference_text, claims)` from `grounding`. Pass a single claim string or a list of claim strings. The function returns an ordered list of `ClaimResult` objects with `claim`, `verdict`, and `evidence` fields.
+From Python, call `check_grounding(reference_text, claims)` from `grounding`. Pass a single claim string or a list of claim strings. Each result includes the final `verdict`, the decision `reason`, and all `rule_results` in reference order. The `evidence` field lists rules the model labeled as support or contradiction.
 
 ## How it works
 
-Sentence Transformers `CrossEncoder` scores the full reference as the premise and each claim as the hypothesis. It uses a pinned revision of [DeBERTa V3 XSmall fine-tuned for NLI](https://huggingface.co/cross-encoder/nli-deberta-v3-xsmall#usage). The highest-scoring label determines the verdict. The `evidence` field contains the full premise for a decisive verdict and is empty for a neutral verdict.
+Put one policy rule per line. Blank lines and Markdown headings are skipped. Sentence Transformers `CrossEncoder` scores every rule as a premise with the same claim as the hypothesis. It uses a pinned revision of [DeBERTa V3 XSmall fine-tuned for NLI](https://huggingface.co/cross-encoder/nli-deberta-v3-xsmall#usage).
 
 | NLI label | Verdict | Meaning |
 | --- | --- | --- |
@@ -44,7 +44,9 @@ Sentence Transformers `CrossEncoder` scores the full reference as the premise an
 | Contradiction | `contradicted` | The reference conflicts with the claim. |
 | Neutral | `unsupported` | The reference gives too little information to decide. |
 
-Each reference–claim pair must fit the model's 512-token limit. The CLI reports an error before scoring an oversized pair.
+Neutral rules do not affect the final verdict. Support alone gives `supported`, and contradiction alone gives `contradicted`. If all rules are neutral, or if support and contradiction both appear, the result is `unsupported`. The `reason` distinguishes those cases.
+
+Each rule–claim pair must fit the model's 512-token limit. The CLI reports an error before scoring an oversized pair.
 
 ## Trace the demo
 
@@ -52,7 +54,7 @@ Each reference–claim pair must fit the model's 512-token limit. The CLI report
 python grounding.py --reference examples/novacart_policy.md --claim "Customers can return products within 30 days of delivery." --trace 2> trace.log
 ```
 
-The terminal prints verdict JSON. In `trace.log`, the checker writes JSON lines for model identity, the reference and claim, actual input tokens and attention mask, raw logits and probabilities, and the verdict.
+The terminal prints verdict JSON. In `trace.log`, the checker writes JSON lines for model identity, each rule–claim pair, actual input tokens and attention mask, raw logits and probabilities, and how the rule verdicts were resolved.
 
 ## Tests
 
@@ -60,4 +62,4 @@ The terminal prints verdict JSON. In `trace.log`, the checker writes JSON lines 
 python -m unittest discover -s tests -v
 ```
 
-The tests use the same model as the CLI. Known XSmall misses on the full NovaCart policy are marked as expected failures so they can be retested when the model changes.
+The tests use the same model as the CLI. Known XSmall errors on individual NovaCart rules are marked as expected failures so they can be retested when the model changes.
