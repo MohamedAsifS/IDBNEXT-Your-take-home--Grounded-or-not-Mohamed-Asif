@@ -1,4 +1,4 @@
-"""Return a MiniCheck support label for each policy rule and claim pair."""
+"""Return a MiniCheck support label for each claim against the full policy."""
 
 import argparse
 import json
@@ -13,20 +13,25 @@ MODEL_ID = "lytang/MiniCheck-RoBERTa-Large"
 MODEL_REVISION = "74c8919647e61ed0f71bc177d94f10930f090068"
 LABELS = ("unsupported", "supported")
 TOKEN_LIMIT = 512
-
-
-@dataclass(frozen=True)
-class RuleResult:
-    rule: int
-    text: str
-    label: str
-    score: float
+UNSUPPORTED_THRESHOLD = 0.3
+SUPPORTED_THRESHOLD = 0.7
 
 
 @dataclass(frozen=True)
 class ClaimResult:
     claim: str
-    rule_results: list[RuleResult]
+    label: str
+    score: float
+    p_supported: float
+    band: str
+
+
+def _band(p_supported: float) -> str:
+    if p_supported >= SUPPORTED_THRESHOLD:
+        return "supported"
+    if p_supported < UNSUPPORTED_THRESHOLD:
+        return "unsupported"
+    return "uncertain"
 
 
 @cache
@@ -46,62 +51,56 @@ def _log(trace: TextIO | None, event: str, **details) -> None:
         print(json.dumps({"event": event, **details}), file=trace, flush=True)
 
 
-def _check_claim(model, rules: list[str], claim: str, trace: TextIO | None) -> ClaimResult:
+def _check_claim(model, reference: str, claim: str, trace: TextIO | None) -> ClaimResult:
     import torch
 
     tokenizer = model.tokenizer
-    results = []
-    for start in range(0, len(rules), 8):
-        batch = rules[start : start + 8]
-        # MiniCheck joins the document and claim with a single EOS token.
-        pairs = [tokenizer.eos_token.join((rule, claim)) for rule in batch]
-        inputs = tokenizer(
-            pairs, padding=True, truncation=False,
-            return_tensors="pt", verbose=False,
+    # MiniCheck joins the document and claim with a single EOS token.
+    pair = tokenizer.eos_token.join((reference, claim))
+    inputs = tokenizer(
+        pair, truncation=False, return_tensors="pt", verbose=False,
+    )
+    length = inputs["attention_mask"].sum().item()
+    if length > TOKEN_LIMIT:
+        _log(
+            trace, "token_limit_exceeded", claim=claim,
+            token_count=length, limit=TOKEN_LIMIT,
         )
-        for offset, length in enumerate(inputs["attention_mask"].sum(dim=1).tolist()):
-            number = start + offset + 1
-            if length > TOKEN_LIMIT:
-                _log(trace, "token_limit_exceeded", rule=number, claim=claim,
-                     token_count=length, limit=TOKEN_LIMIT)
-                raise ValueError(
-                    f"Rule {number} and claim use {length} tokens. The model limit is {TOKEN_LIMIT}."
-                )
-            if trace is not None:
-                ids = inputs["input_ids"][offset].tolist()
-                _log(
-                    trace, "tokenized", rule=number, premise=batch[offset], hypothesis=claim,
-                    token_count=length, tokens=tokenizer.convert_ids_to_tokens(ids), token_ids=ids,
-                    attention_mask=inputs["attention_mask"][offset].tolist(),
-                )
+        raise ValueError(
+            f"Reference and claim use {length} tokens. The model limit is {TOKEN_LIMIT}."
+        )
+    if trace is not None:
+        ids = inputs["input_ids"][0].tolist()
+        _log(
+            trace, "tokenized", premise=reference, hypothesis=claim,
+            token_count=length, tokens=tokenizer.convert_ids_to_tokens(ids), token_ids=ids,
+            attention_mask=inputs["attention_mask"][0].tolist(),
+        )
 
-        with torch.inference_mode():
-            scores = model(inputs)["scores"]
-        for offset, row in enumerate(scores):
-            number = start + offset + 1
-            label_id = row.argmax().item()
-            label = LABELS[label_id]
-            probabilities = row.softmax(dim=0).tolist()
-            results.append(RuleResult(number, batch[offset], label, probabilities[label_id]))
-            if trace is not None:
-                _log(trace, "scored", rule=number, claim=claim, label=label,
-                     logits=dict(zip(LABELS, row.tolist(), strict=True)),
-                     probabilities=dict(zip(LABELS, probabilities, strict=True)))
+    with torch.inference_mode():
+        row = model(inputs)["scores"][0]
+    label_id = row.argmax().item()
+    label = LABELS[label_id]
+    probabilities = row.softmax(dim=0).tolist()
+    p_supported = probabilities[1]
+    band = _band(p_supported)
+    if trace is not None:
+        _log(
+            trace, "scored", claim=claim, label=label, band=band,
+            logits=dict(zip(LABELS, row.tolist(), strict=True)),
+            probabilities=dict(zip(LABELS, probabilities, strict=True)),
+        )
 
-    return ClaimResult(claim, results)
+    return ClaimResult(claim, label, probabilities[label_id], p_supported, band)
 
 
 def check_grounding(
     reference: str, claims: str | Sequence[str], *, trace: TextIO | None = None
 ) -> list[ClaimResult]:
-    """Return one MiniCheck result per rule–claim pair in reference order."""
-    rules = [
-        line.removeprefix("- ")
-        for raw_line in reference.splitlines()
-        if (line := raw_line.strip()) and line != "-" and not line.startswith("#")
-    ]
-    if not rules:
-        raise ValueError("The reference text is empty or contains no rules.")
+    """Return one MiniCheck result per claim against the full reference."""
+    reference = reference.strip()
+    if not reference:
+        raise ValueError("The reference text is empty.")
     if isinstance(claims, str):
         claims = [claims]
     if not claims or any(not claim.strip() for claim in claims):
@@ -110,7 +109,7 @@ def check_grounding(
     model = _load_nli()
     model.eval()
     _log(trace, "model", model=MODEL_ID, revision=MODEL_REVISION, labels=dict(enumerate(LABELS)))
-    return [_check_claim(model, rules, claim, trace) for claim in claims]
+    return [_check_claim(model, reference, claim, trace) for claim in claims]
 
 
 def main() -> None:
