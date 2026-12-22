@@ -13,8 +13,11 @@ MODEL_ID = "cross-encoder/nli-deberta-v3-xsmall"
 MODEL_REVISION = "a150876415327c80daeff35ca6f68f5ed8cf5c24"
 
 Verdict = Literal["supported", "contradicted", "unsupported"]
-RELEVANCE_FRACTION = 0.90
-BATCH_SIZE = 8
+VERDICTS: dict[str, Verdict] = {
+    "entailment": "supported",
+    "contradiction": "contradicted",
+    "neutral": "unsupported",
+}
 
 
 @dataclass(frozen=True)
@@ -36,104 +39,55 @@ def _load_nli():
     )
 
 
-def _relevance(clauses: list[str], claims: Sequence[str]) -> list[list[float]]:
-    from sklearn.feature_extraction.text import TfidfVectorizer
-
-    vectorizer = TfidfVectorizer(stop_words="english", token_pattern=r"(?u)\b\w+\b")
-    if not any(map(vectorizer.build_analyzer(), clauses)):
-        return [[0.0] * len(clauses) for _ in claims]
-    clause_vectors = vectorizer.fit_transform(clauses)
-    claim_vectors = vectorizer.transform(claims)
-    return (claim_vectors @ clause_vectors.T).toarray().tolist()
-
-
 def _log(trace: TextIO | None, event: str, **details) -> None:
     if trace is not None:
         print(json.dumps({"event": event, **details}), file=trace, flush=True)
 
 
-def _check_claim(
-    model, clauses: list[str], claim: str, relevance: list[float], trace: TextIO | None
-) -> ClaimResult:
+def _check_claim(model, reference: str, claim: str, trace: TextIO | None) -> ClaimResult:
     import torch
 
     tokenizer = model.tokenizer
     token_limit = min(tokenizer.model_max_length, model.config.max_position_embeddings)
-    labels = [model.config.id2label[i].lower() for i in range(model.config.num_labels)]
-    cutoff = max(relevance) * RELEVANCE_FRACTION
-    eligible = [score > 0 and score >= cutoff for score in relevance]
-    order = sorted(range(len(clauses)), key=relevance.__getitem__, reverse=True)
-    _log(
-        trace,
-        "relevance",
-        claim=claim,
-        ranking=[{"clause": i + 1, "score": relevance[i], "eligible": eligible[i]} for i in order],
-    )
-
-    support = []
-    conflicts = []
-    for start in range(0, len(clauses), BATCH_SIZE):
-        batch = clauses[start : start + BATCH_SIZE]
-        inputs = tokenizer(
-            batch, [claim] * len(batch), padding=True, truncation=False,
-            return_tensors="pt", verbose=False,
+    inputs = tokenizer(reference, claim, truncation=False, return_tensors="pt", verbose=False)
+    length = inputs["input_ids"].shape[1]
+    if length > token_limit:
+        _log(trace, "token_limit_exceeded", claim=claim, token_count=length, limit=token_limit)
+        raise ValueError(
+            f"Reference and claim use {length} tokens. The model limit is {token_limit}."
         )
-        lengths = inputs["attention_mask"].sum(dim=1).tolist()
-        for offset, length in enumerate(lengths):
-            number = start + offset + 1
-            if length > token_limit:
-                _log(trace, "token_limit_exceeded", clause=number, claim=claim,
-                     token_count=length, limit=token_limit)
-                raise ValueError(
-                    f"Clause {number} and claim use {length} tokens. The model limit is {token_limit}."
-                )
-            if trace is not None:
-                ids = inputs["input_ids"][offset].tolist()
-                _log(trace, "tokenized", clause=number, premise=batch[offset], hypothesis=claim,
-                     token_count=length, tokens=tokenizer.convert_ids_to_tokens(ids), token_ids=ids,
-                     attention_mask=inputs["attention_mask"][offset].tolist())
 
-        with torch.inference_mode():
-            logits = model(inputs)["scores"]
-            probabilities = logits.softmax(dim=1)
-        for offset, label_id in enumerate(logits.argmax(dim=1).tolist()):
-            index = start + offset
-            label = labels[label_id]
-            if eligible[index] and label == "entailment":
-                support.append(index)
-            if eligible[index] and label == "contradiction":
-                conflicts.append(index)
-            if trace is not None:
-                _log(trace, "scored", clause=index + 1, label=label,
-                     logits=dict(zip(labels, logits[offset].tolist(), strict=True)),
-                     probabilities=dict(zip(labels, probabilities[offset].tolist(), strict=True)),
-                     eligible=eligible[index])
+    if trace is not None:
+        ids = inputs["input_ids"][0].tolist()
+        _log(
+            trace, "tokenized", premise=reference, hypothesis=claim, token_count=length,
+            tokens=tokenizer.convert_ids_to_tokens(ids), token_ids=ids,
+            attention_mask=inputs["attention_mask"][0].tolist(),
+        )
 
-    verdict: Verdict = "unsupported"
-    reason = "no_decisive_relevant_evidence"
-    if support and conflicts:
-        reason = "conflicting_evidence"
-    elif support:
-        verdict, reason = "supported", "relevant_entailment"
-    elif conflicts:
-        verdict, reason = "contradicted", "relevant_contradiction"
-    evidence = sorted(support + conflicts)
-    _log(trace, "verdict", claim=claim, verdict=verdict, reason=reason,
-         supporting_clauses=[i + 1 for i in support], contradicting_clauses=[i + 1 for i in conflicts])
-    return ClaimResult(claim, verdict, [clauses[i] for i in evidence])
+    with torch.inference_mode():
+        scores = model(inputs)["scores"][0]
+    labels = [model.config.id2label[i].lower() for i in range(model.config.num_labels)]
+    label = labels[scores.argmax().item()]
+    verdict = VERDICTS[label]
+    if trace is not None:
+        _log(
+            trace, "scored", label=label, logits=dict(zip(labels, scores.tolist(), strict=True)),
+            probabilities=dict(zip(labels, scores.softmax(dim=0).tolist(), strict=True)),
+        )
+        _log(trace, "verdict", claim=claim, verdict=verdict, reason=label)
+
+    # The only premise scored is the full reference.
+    return ClaimResult(claim, verdict, [reference] if label != "neutral" else [])
 
 
 def check_grounding(
     reference: str, claims: str | Sequence[str], *, trace: TextIO | None = None
 ) -> list[ClaimResult]:
-    """Check each claim against the individual clauses in the reference."""
-    clauses = [
-        line.removeprefix("- ")
-        for raw_line in reference.splitlines()
-        if (line := raw_line.strip()) and line != "-" and not line.startswith("#")
-    ]
-    if not clauses:
-        raise ValueError("The reference text is empty or has no policy clauses.")
+    """Check each claim against the full reference."""
+    reference = reference.strip()
+    if not reference:
+        raise ValueError("The reference text is empty.")
     if isinstance(claims, str):
         claims = [claims]
     if not claims or any(not claim.strip() for claim in claims):
@@ -142,10 +96,7 @@ def check_grounding(
     model = _load_nli()
     model.eval()
     _log(trace, "model", model=MODEL_ID, revision=MODEL_REVISION, labels=model.config.id2label)
-    return [
-        _check_claim(model, clauses, claim, scores, trace)
-        for claim, scores in zip(claims, _relevance(clauses, claims), strict=True)
-    ]
+    return [_check_claim(model, reference, claim, trace) for claim in claims]
 
 
 def main() -> None:
